@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct ZenIthApp: App {
+    @Environment(\.openWindow) private var openWindow
+    private static let mainWindowID = "main"
+
     @StateObject private var settings: AppSettings
     @StateObject private var scannerViewModel: ScannerViewModel
 
@@ -13,11 +16,19 @@ struct ZenIthApp: App {
     }
 
     var body: some Scene {
+        Window("Zen-ith", id: Self.mainWindowID) {
+            MainWindowView(viewModel: scannerViewModel, settings: settings)
+                .frame(minWidth: 720, minHeight: 480)
+        }
+        .defaultSize(width: 1040, height: 720)
+        .windowResizability(.contentMinSize)
+
         MenuBarExtra {
-            MainPopoverView(
-                viewModel: scannerViewModel,
-                settings: settings
-            )
+            MainWindowView(viewModel: scannerViewModel, settings: settings) {
+                openWindow(id: Self.mainWindowID)
+                NSApp.activate()
+            }
+            .frame(width: 520, height: 600)
         } label: {
             MenuBarLabelView(
                 viewModel: scannerViewModel,

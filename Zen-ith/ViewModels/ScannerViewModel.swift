@@ -13,13 +13,7 @@ struct CategoryGroup: Identifiable {
     var id: String { category.id }
 
     /// 要注意でない項目のうち、すべて選択されているか
-    var isCategoryChecked: Bool {
-        let selectable = items.filter { !$0.isCaution }
-        if selectable.isEmpty {
-            return items.allSatisfy(\.isSelected) && !items.isEmpty
-        }
-        return selectable.allSatisfy(\.isSelected)
-    }
+    let isCategoryChecked: Bool
 
     var isPartiallyChecked: Bool {
         selectedCount > 0 && !isCategoryChecked
@@ -28,11 +22,17 @@ struct CategoryGroup: Identifiable {
 
 @MainActor
 final class ScannerViewModel: ObservableObject {
-    @Published private(set) var items: [ScanItem] = []
-    @Published private(set) var dockerDiskInfos: [DockerDiskInfo] = []
+    @Published private(set) var items: [ScanItem] = [] {
+        didSet { refreshResults() }
+    }
+    @Published private(set) var dockerDiskInfos: [DockerDiskInfo] = [] {
+        didSet { refreshResults() }
+    }
     @Published private(set) var diskSpace: DiskSpaceMetrics = DirectorySizeCalculator.currentDiskSpaceMetrics()
     @Published var selectedPreset: SmartFilterPreset = .recommended
-    @Published var searchQuery: String = ""
+    @Published var searchQuery: String = "" {
+        didSet { refreshResults() }
+    }
     @Published private(set) var isScanning: Bool = false
     @Published private(set) var isCleaning: Bool = false
     @Published private(set) var cleanupProgressFraction: Double = 0
@@ -40,7 +40,6 @@ final class ScannerViewModel: ObservableObject {
     @Published private(set) var lastScanDate: Date?
     @Published var bannerMessage: String?
     @Published var expandedCategories: Set<ScanCategoryType> = Set(ScanCategoryType.allCases)
-    @Published var showingSettings: Bool = false
 
     // スキップ・削除失敗レポート状態
     @Published private(set) var cleanupFailures: [String: CleanupFailureDetail] = [:]
@@ -70,66 +69,25 @@ final class ScannerViewModel: ObservableObject {
         }
     }
 
-    var totalReclaimableBytes: Int64 {
-        items.reduce(0) { $0 + $1.sizeBytes }
-    }
-
-    var selectedItems: [ScanItem] {
-        items.filter(\.isSelected)
-    }
-
-    var selectedBytes: Int64 {
-        selectedItems.reduce(0) { $0 + $1.sizeBytes }
-    }
-
-    var selectedCount: Int {
-        selectedItems.count
-    }
+    // 表示中の再レイアウトではスキャン結果を走査しない。
+    private(set) var totalReclaimableBytes: Int64 = 0
+    private(set) var selectedBytes: Int64 = 0
+    private(set) var selectedCount = 0
+    private(set) var filteredItems: [ScanItem] = []
+    private(set) var filteredTotalBytes: Int64 = 0
+    private(set) var filteredSelectedBytes: Int64 = 0
+    private(set) var filteredSelectedCount = 0
+    private(set) var isAllChecked = false
+    private(set) var canToggleAllSelection = false
+    private(set) var categoryGroups: [CategoryGroup] = []
 
     var isSearchActive: Bool {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var filteredItems: [ScanItem] {
-        guard isSearchActive else { return items }
-        return items.filter { $0.matchesSearchQuery(searchQuery) }
-    }
-
-    var filteredTotalBytes: Int64 {
-        filteredItems.reduce(0) { $0 + $1.sizeBytes }
-    }
-
-    var filteredSelectedItems: [ScanItem] {
-        filteredItems.filter(\.isSelected)
-    }
-
-    var filteredSelectedBytes: Int64 {
-        filteredSelectedItems.reduce(0) { $0 + $1.sizeBytes }
-    }
-
-    var filteredSelectedCount: Int {
-        filteredSelectedItems.count
-    }
-
-    /// 表示中の全タイプ項目のうち、要注意でない項目がすべて選択されているか
-    var isAllChecked: Bool {
-        let currentItems = filteredItems
-        guard !currentItems.isEmpty else { return false }
-        let selectable = currentItems.filter { !$0.isCaution }
-        if selectable.isEmpty {
-            return currentItems.contains(where: \.isSelected)
-        }
-        return selectable.allSatisfy(\.isSelected)
-    }
-
     /// 表示中の全タイプ項目のうち、一部のみが選択されているか
     var isAllPartiallyChecked: Bool {
         filteredSelectedCount > 0 && !isAllChecked
-    }
-
-    /// 全タイプ一括選択・解除が可能か（通常項目があるか、手動選択済みの要注意項目がある場合）
-    var canToggleAllSelection: Bool {
-        filteredItems.contains { !$0.isCaution || $0.isSelected }
     }
 
     var allSelectionCheckboxIconName: String {
@@ -151,7 +109,21 @@ final class ScannerViewModel: ObservableObject {
     }
 
     /// カテゴリごとにサイズ降順でグループ化（検索キーワード適用済み）
-    var categoryGroups: [CategoryGroup] {
+    private func refreshResults() {
+        let selected = items.filter(\.isSelected)
+        selectedBytes = selected.reduce(0) { $0 + $1.sizeBytes }
+        selectedCount = selected.count
+        totalReclaimableBytes = items.reduce(0) { $0 + $1.sizeBytes }
+
+        filteredItems = isSearchActive ? items.filter { $0.matchesSearchQuery(searchQuery) } : items
+        let visibleSelected = filteredItems.filter(\.isSelected)
+        filteredSelectedCount = visibleSelected.count
+        filteredSelectedBytes = visibleSelected.reduce(0) { $0 + $1.sizeBytes }
+        filteredTotalBytes = filteredItems.reduce(0) { $0 + $1.sizeBytes }
+        let selectable = filteredItems.filter { !$0.isCaution }
+        isAllChecked = selectable.isEmpty ? !visibleSelected.isEmpty : selectable.allSatisfy(\.isSelected)
+        canToggleAllSelection = !selectable.isEmpty || !visibleSelected.isEmpty
+
         let grouped = Dictionary(grouping: filteredItems, by: \.category)
         var result: [CategoryGroup] = []
         let showDockerDisk = !isSearchActive || "docker".localizedStandardContains(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -166,18 +138,23 @@ final class ScannerViewModel: ObservableObject {
             let selected = sortedItems.filter(\.isSelected)
             let selBytes = selected.reduce(0) { $0 + $1.sizeBytes }
 
+            let selectableItems = sortedItems.filter { !$0.isCaution }
+            let checked = selectableItems.isEmpty
+                ? !sortedItems.isEmpty && selected.count == sortedItems.count
+                : selectableItems.allSatisfy(\.isSelected)
             result.append(
                 CategoryGroup(
                     category: category,
                     items: sortedItems,
                     totalBytes: total,
                     selectedBytes: selBytes,
-                    selectedCount: selected.count
+                    selectedCount: selected.count,
+                    isCategoryChecked: checked
                 )
             )
         }
 
-        return result.sorted { $0.totalBytes > $1.totalBytes }
+        categoryGroups = result.sorted { $0.totalBytes > $1.totalBytes }
     }
 
     // MARK: - AIアドバイザー操作
@@ -329,9 +306,11 @@ final class ScannerViewModel: ObservableObject {
     func applySmartFilter(_ preset: SmartFilterPreset) {
         selectedPreset = preset
         let now = Date()
-        for index in items.indices {
-            items[index].isSelected = items[index].matchesFilter(preset, now: now)
+        var updated = items
+        for index in updated.indices {
+            updated[index].isSelected = updated[index].matchesFilter(preset, now: now)
         }
+        items = updated
     }
 
     func toggleItemSelection(id: String) {
@@ -346,12 +325,7 @@ final class ScannerViewModel: ObservableObject {
         let targetState = !group.isCategoryChecked
         let visibleIDs = Set(group.items.map(\.id))
 
-        for index in items.indices where visibleIDs.contains(items[index].id) {
-            if targetState && items[index].isCaution {
-                continue
-            }
-            items[index].isSelected = targetState
-        }
+        setSelection(targetState, for: visibleIDs)
     }
 
     /// 表示中のすべてのタイプの項目を一括ON / OFFする（ON時は要注意項目を除外、OFF時は全項目を解除）
@@ -361,12 +335,16 @@ final class ScannerViewModel: ObservableObject {
         let targetState = !isAllChecked
         let visibleIDs = Set(currentItems.map(\.id))
 
-        for index in items.indices where visibleIDs.contains(items[index].id) {
-            if targetState && items[index].isCaution {
-                continue
-            }
-            items[index].isSelected = targetState
+        setSelection(targetState, for: visibleIDs)
+    }
+
+    private func setSelection(_ selected: Bool, for ids: Set<String>) {
+        var updated = items
+        for index in updated.indices where ids.contains(updated[index].id) {
+            if selected && updated[index].isCaution { continue }
+            updated[index].isSelected = selected
         }
+        items = updated
     }
 
     func revealInFinder(_ item: ScanItem) {
@@ -384,7 +362,7 @@ final class ScannerViewModel: ObservableObject {
     }
 
     func cleanSelectedItems() {
-        let targets = selectedItems
+        let targets = items.filter(\.isSelected)
         guard !targets.isEmpty, !isCleaning else { return }
         performItemsCleanup(targets: targets, singleItemName: nil)
     }

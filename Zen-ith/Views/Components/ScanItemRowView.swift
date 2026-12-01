@@ -58,24 +58,31 @@ struct ScanItemRowView: View {
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.subtitle)
-                        .font(.system(size: 10.5, design: item.isFileSystemItem ? .monospaced : .default))
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    if !detailText.isEmpty {
+                        Text(detailText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     if item.isFileSystemItem {
                         let days = item.ageInDays()
                         if days > 0 {
-                            Text("• \(days)日前")
+                            Text("\(days)日前")
                                 .font(.system(size: 10))
                                 .foregroundStyle(days >= 30 ? .orange : .secondary)
                         }
                     }
                 }
+                if item.isFileSystemItem {
+                    Text(verbatim: item.url.path)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(hoverTooltipText)
 
             // 容量バッジ（サイズに応じた色分け: 1GB未満グレー、1〜5GBオレンジ、5GB以上赤）
             Text(ByteFormatter.string(fromBytes: item.sizeBytes))
@@ -146,11 +153,14 @@ struct ScanItemRowView: View {
         .contentShape(Rectangle())
     }
 
-    private var hoverTooltipText: String {
-        if item.isFileSystemItem {
-            return "\(item.name)\nフルパス: \(item.url.path)"
-        }
-        return "\(item.name)\n\(item.subtitle)"
+    // パスは独立した行に表示し、サブタイトルには判定理由などの補足だけを残す。
+    private var detailText: String {
+        guard item.isFileSystemItem else { return item.subtitle }
+        let abbreviatedPath = GlobalCacheScanner.abbreviateHomePath(item.url.path)
+        if item.subtitle == abbreviatedPath { return "" }
+        let suffix = " • " + abbreviatedPath
+        guard item.subtitle.hasSuffix(suffix) else { return item.subtitle }
+        return String(item.subtitle.dropLast(suffix.count))
     }
 
     private var sizeBadgeTextColor: Color {

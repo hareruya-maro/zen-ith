@@ -3,6 +3,7 @@ import SwiftUI
 struct HeaderView: View {
     @ObservedObject var viewModel: ScannerViewModel
     let onOpenSettings: () -> Void
+    let onOpenMainWindow: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -53,6 +54,15 @@ struct HeaderView: View {
                 .controlSize(.small)
                 .disabled(viewModel.isScanning || viewModel.isCleaning)
                 .help("今すぐ再スキャンを実行")
+
+                if let onOpenMainWindow {
+                    Button(action: onOpenMainWindow) {
+                        Image(systemName: "macwindow.on.rectangle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("メインウインドウを開く")
+                    .accessibilityLabel("メインウインドウを開く")
+                }
 
                 Button(action: onOpenSettings) {
                     Image(systemName: "gearshape.fill")
