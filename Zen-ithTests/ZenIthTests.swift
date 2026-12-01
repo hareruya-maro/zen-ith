@@ -487,6 +487,33 @@ struct ZenIthTests {
         #expect(tccDiagnosis.canRetryWithAdmin == true)
     }
 
+    @Test("検索と選択の変更を表示中の集計と全体の集計に反映する")
+    @MainActor
+    func filteredSelectionTotals() {
+        let items = ["alpha", "beta"].enumerated().map { index, name in
+            ScanItem(name: name, subtitle: "", url: URL(fileURLWithPath: "/tmp/" + name),
+                     sizeBytes: Int64(index + 1), lastModified: .now, category: .workspace)
+        }
+        let vm = ScannerViewModel(settings: AppSettings(), initialItems: items)
+        vm.applySmartFilter(.all)
+        vm.searchQuery = "alpha"
+        #expect(vm.filteredSelectedBytes == 1)
+        #expect(vm.filteredSelectedCount == 1)
+        #expect(vm.selectedBytes == 3)
+        #expect(vm.categoryGroups.first?.items.map(\.name) == ["alpha"])
+
+        vm.toggleCategorySelection(.workspace)
+        #expect(vm.filteredSelectedBytes == 0)
+        #expect(vm.categoryGroups.first?.isCategoryChecked == false)
+        #expect(vm.selectedBytes == 2)
+
+        vm.searchQuery = ""
+        #expect(vm.filteredTotalBytes == 3)
+        #expect(vm.filteredSelectedBytes == 2)
+        #expect(vm.categoryGroups.first?.items.map(\.name) == ["beta", "alpha"])
+        #expect(vm.allSelectionCheckboxIconName == "minus.square.fill")
+    }
+
     @Test("全タイプ一括ON/OFF（toggleAllSelection）が要注意項目を保護しつつ全カテゴリを切り替えられる")
     @MainActor
     func toggleAllSelectionTest() {

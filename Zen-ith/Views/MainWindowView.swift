@@ -1,15 +1,17 @@
 import SwiftUI
 
-struct MainPopoverView: View {
+struct MainWindowView: View {
     @ObservedObject var viewModel: ScannerViewModel
     @ObservedObject var settings: AppSettings
+    var onOpenMainWindow: (() -> Void)? = nil
+    @State private var showingSettings = false
 
     var body: some View {
         Group {
-            if viewModel.showingSettings {
+            if showingSettings {
                 SettingsView(
                     settings: settings,
-                    onBack: { viewModel.showingSettings = false },
+                    onBack: { showingSettings = false },
                     onSettingsChanged: { viewModel.startScan() },
                     onScheduleChanged: { viewModel.reschedulePeriodicScan() }
                 )
@@ -17,14 +19,14 @@ struct MainPopoverView: View {
                 scannerMainContent
             }
         }
-        .frame(width: 520, height: 600)
     }
 
     private var scannerMainContent: some View {
         VStack(spacing: 0) {
             HeaderView(
                 viewModel: viewModel,
-                onOpenSettings: { viewModel.showingSettings = true }
+                onOpenSettings: { showingSettings = true },
+                onOpenMainWindow: onOpenMainWindow
             )
 
             SmartFilterBarView(viewModel: viewModel)
@@ -82,23 +84,22 @@ struct MainPopoverView: View {
                 Divider()
 
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 4) {
                         ForEach(viewModel.categoryGroups) { group in
-                            CategorySectionView(
-                                group: group,
-                                dockerDiskInfos: group.category == .docker ? viewModel.dockerDiskInfos : [],
-                                viewModel: viewModel,
-                                isExpanded: Binding(
-                                    get: { viewModel.expandedCategories.contains(group.category) },
-                                    set: { isExpanded in
-                                        if isExpanded {
-                                            viewModel.expandedCategories.insert(group.category)
-                                        } else {
-                                            viewModel.expandedCategories.remove(group.category)
+                            Section {
+                                if viewModel.expandedCategories.contains(group.category) {
+                                    ForEach(group.items) { item in
+                                        CategoryItemView(item: item, viewModel: viewModel)
+                                    }
+                                    if group.category == .docker {
+                                        ForEach(viewModel.dockerDiskInfos) { disk in
+                                            DockerDiskRowView(disk: disk, viewModel: viewModel)
                                         }
                                     }
-                                )
-                            )
+                                }
+                            } header: {
+                                CategoryHeaderView(group: group, viewModel: viewModel)
+                            }
                         }
                     }
                     .padding(.horizontal, 12)
