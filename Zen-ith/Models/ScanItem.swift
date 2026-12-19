@@ -126,6 +126,24 @@ enum ScanItemTargetKind: Hashable, Sendable {
     case dockerPrune(DockerResourceType)
 }
 
+// パスが再利用された場合に、別のファイルをMCPから移動しないための照合情報。
+struct ScanFileIdentity: Hashable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+
+    init?(_ url: URL) {
+        var info = stat()
+        guard url.isFileURL, lstat(url.path, &info) == 0,
+              info.st_mode & S_IFMT != S_IFLNK else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanoseconds = info.st_mtimespec.tv_nsec
+    }
+}
+
 /// スキャンされた個別アイテム
 struct ScanItem: Identifiable, Hashable, Sendable {
     let id: String
@@ -135,6 +153,7 @@ struct ScanItem: Identifiable, Hashable, Sendable {
     let sizeBytes: Int64
     let lastModified: Date
     let category: ScanCategoryType
+    let fileIdentity: ScanFileIdentity?
     let targetKind: ScanItemTargetKind
     let smartBadge: SmartBadge?
     let isCaution: Bool
@@ -162,6 +181,7 @@ struct ScanItem: Identifiable, Hashable, Sendable {
         self.sizeBytes = sizeBytes
         self.lastModified = lastModified
         self.category = category
+        self.fileIdentity = targetKind == .fileSystem ? ScanFileIdentity(url) : nil
         self.targetKind = targetKind
         self.smartBadge = smartBadge
         self.isCaution = isCaution

@@ -54,6 +54,25 @@ final class ScannerViewModel: ObservableObject {
     @Published private(set) var isAskingAI: Bool = false
 
     let settings: AppSettings
+    private(set) var scanID = UUID().uuidString
+    enum ScanRequest {
+        case manual, scheduled
+
+        struct Queue {
+            private var pending: ScanRequest?
+
+            mutating func enqueue(_ request: ScanRequest) {
+                if pending != .manual { pending = request }
+            }
+
+            mutating func take() -> ScanRequest? {
+                defer { pending = nil }
+                return pending
+            }
+        }
+    }
+
+    private var pendingScans = ScanRequest.Queue()
     private var scanTask: Task<Void, Never>?
     private var periodicScanTask: Task<Void, Never>?
     private var lastAlertNotifiedDate: Date?
@@ -227,6 +246,11 @@ final class ScannerViewModel: ObservableObject {
     }
 
     func startScan(isBackgroundScheduled: Bool = false) {
+        if isCleaning {
+            // 複数の要求は最新設定で一度だけ処理し、手動・設定変更を優先する。
+            pendingScans.enqueue(isBackgroundScheduled ? .scheduled : .manual)
+            return
+        }
         scanTask?.cancel()
         isScanning = true
         if !isBackgroundScheduled {
@@ -268,6 +292,7 @@ final class ScannerViewModel: ObservableObject {
                 combined[index].isSelected = combined[index].matchesFilter(activePreset, now: now)
             }
 
+            self.scanID = UUID().uuidString
             self.items = combined
             self.dockerDiskInfos = dockerResult.diskInfos
             self.diskSpace = DirectorySizeCalculator.currentDiskSpaceMetrics()
@@ -416,6 +441,19 @@ final class ScannerViewModel: ObservableObject {
         performAdminRetry(for: targets)
     }
 
+    private func finishCleanup() {
+        isCleaning = false
+        if let request = pendingScans.take() {
+            startScan(isBackgroundScheduled: request == .scheduled)
+        }
+    }
+
+    private func removeCleanedItems(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        scanID = UUID().uuidString
+        items.removeAll { ids.contains($0.id) }
+    }
+
     private func performAdminRetry(for failures: [CleanupFailureDetail]) {
         isCleaning = true
         cleanupProgressFraction = 0.5
@@ -424,6 +462,7 @@ final class ScannerViewModel: ObservableObject {
         let itemsMap = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
 
         Task {
+            defer { self.finishCleanup() }
             let summary = await CleanupService.performAdminCleanup(
                 failures: failures,
                 itemsByID: itemsMap
@@ -438,9 +477,8 @@ final class ScannerViewModel: ObservableObject {
             for failed in summary.failedItems {
                 self.cleanupFailures[failed.itemID] = failed
             }
-            self.items.removeAll { summary.deletedItemIDs.contains($0.id) }
+            self.removeCleanedItems(summary.deletedItemIDs)
             self.diskSpace = DirectorySizeCalculator.currentDiskSpaceMetrics()
-            self.isCleaning = false
             self.cleanupProgressFraction = 0
             self.cleanupProgressText = ""
 
@@ -473,6 +511,7 @@ final class ScannerViewModel: ObservableObject {
         let preset = selectedPreset
 
         Task {
+            defer { self.finishCleanup() }
             let summary = await CleanupService.performCleanup(
                 items: targets,
                 deletionMode: mode,
@@ -499,9 +538,8 @@ final class ScannerViewModel: ObservableObject {
                 self.showingFailureReport = true
             }
 
-            self.items.removeAll { summary.deletedItemIDs.contains($0.id) }
+            self.removeCleanedItems(summary.deletedItemIDs)
             self.diskSpace = DirectorySizeCalculator.currentDiskSpaceMetrics()
-            self.isCleaning = false
             self.cleanupProgressFraction = 0
             self.cleanupProgressText = ""
 
@@ -520,5 +558,35 @@ final class ScannerViewModel: ObservableObject {
                 self.bannerMessage = "⚠️ \(freedStr) 完了（\(summary.failedItems.count)項目がスキップされました — 理由と対処法を表示中）"
             }
         }
+    }
+
+    func trashFromMCP(_ targets: [ScanItem]) async -> (moved: [String], failed: [String]) {
+        isCleaning = true
+        defer { finishCleanup() }
+        let result = await Task.detached {
+            var moved = [String]()
+            var failed = [String]()
+            for item in targets {
+                guard item.isFileSystemItem, !item.isCaution,
+                      let identity = item.fileIdentity, identity == ScanFileIdentity(item.url) else {
+                    failed.append(item.id)
+                    continue
+                }
+                do {
+                    try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+                    moved.append(item.id)
+                } catch {
+                    failed.append(item.id)
+                }
+            }
+            return (moved, failed)
+        }.value
+        let removed = Set(result.0)
+        removeCleanedItems(removed)
+        for id in removed { cleanupFailures.removeValue(forKey: id) }
+        if let activeAIItemID, removed.contains(activeAIItemID) { self.activeAIItemID = nil }
+        diskSpace = DirectorySizeCalculator.currentDiskSpaceMetrics()
+        bannerMessage = "MCPでゴミ箱に移動: \(removed.count)件、失敗: \(result.1.count)件"
+        return result
     }
 }
