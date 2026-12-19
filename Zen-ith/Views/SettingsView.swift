@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var updater: SoftwareUpdaterManager = .shared
+    @AppStorage("zenith.mcpEnabled") private var mcpEnabled = false
+    @AppStorage("zenith.mcpTrash") private var mcpTrash = false
     let onBack: () -> Void
     let onSettingsChanged: () -> Void
     let onScheduleChanged: () -> Void
@@ -37,6 +39,18 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("MCPでスキャン結果を共有", isOn: $mcpEnabled)
+                            .onChange(of: mcpEnabled) { _, enabled in
+                                if !enabled { mcpTrash = false }
+                            }
+                        Toggle("MCPからゴミ箱への移動を許可", isOn: $mcpTrash)
+                            .disabled(!mcpEnabled)
+                        Text("同じMacユーザーのプログラムが全項目のパスを取得できます。移動を許可すると、要注意項目とDockerを除き、追加の確認なしで操作できます。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider()
+
                     // AIアドバイザー設定（ハイブリッド / ローカルCLI / Ollama / Gemini API）
                     VStack(alignment: .leading, spacing: 8) {
                         Label("AI解説・質問アドバイザー設定", systemImage: "sparkles")
