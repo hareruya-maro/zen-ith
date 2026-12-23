@@ -84,7 +84,7 @@ struct MainWindowView: View {
                 Divider()
 
                 ScrollView {
-                    LazyVStack(spacing: 4) {
+                    LazyVStack(spacing: 4, pinnedViews: [.sectionHeaders]) {
                         ForEach(viewModel.categoryGroups) { group in
                             Section {
                                 if viewModel.expandedCategories.contains(group.category) {
@@ -99,6 +99,7 @@ struct MainWindowView: View {
                                 }
                             } header: {
                                 CategoryHeaderView(group: group, viewModel: viewModel)
+                                    .background(Color(nsColor: .windowBackgroundColor))
                             }
                         }
                     }
@@ -139,6 +140,22 @@ struct MainWindowView: View {
             .accessibilityLabel("すべてのタイプを一括選択")
 
             Spacer()
+
+            Menu {
+                Picker("カテゴリ内の並び順", selection: $viewModel.sortOrder) {
+                    ForEach(ScanItemSortOrder.allCases, id: \.self) { order in
+                        Text(order.rawValue).tag(order)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("並び替え", systemImage: "arrow.up.arrow.down")
+                    .labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("カテゴリ内の並び順（現在は\(viewModel.sortOrder.rawValue)）")
+            .accessibilityValue(viewModel.sortOrder.rawValue)
 
             if viewModel.filteredSelectedBytes > 0 && viewModel.filteredSelectedBytes < viewModel.filteredTotalBytes {
                 Text("選択 \(ByteFormatter.string(fromBytes: viewModel.filteredSelectedBytes)) /")

@@ -487,6 +487,58 @@ struct ZenIthTests {
         #expect(tccDiagnosis.canRetryWithAdmin == true)
     }
 
+    @Test("Dockerは仮想パスとスキャン時刻を無視し、表示名またはサイズで並べる")
+    @MainActor
+    func dockerSortOrder() {
+        func resource(_ type: DockerResourceType, _ path: String, _ size: Int64, _ time: Double) -> ScanItem {
+            ScanItem(name: type.displayName, subtitle: "", url: URL(fileURLWithPath: path),
+                     sizeBytes: size, lastModified: Date(timeIntervalSince1970: time),
+                     category: .docker, targetKind: .dockerPrune(type))
+        }
+        let images = resource(.images, "/virtual/a", 30, 1)
+        let containers = resource(.containers, "/virtual/c", 20, 2)
+        let cache = resource(.buildCache, "/virtual/b", 10, 3)
+        let vm = ScannerViewModel(settings: AppSettings(), initialItems: [containers, cache, images])
+        var names: [String] { vm.categoryGroups.first?.items.map(\.name) ?? [] }
+        for order in [ScanItemSortOrder.size, .path, .modified] {
+            vm.sortOrder = order
+            #expect(names == [images.name, containers.name, cache.name])
+        }
+        vm.sortOrder = .name
+        #expect(names == [cache.name, containers.name, images.name])
+    }
+
+    @Test("カテゴリ内の並び替えは実パスと更新日を使い、選択と折りたたみを保持する")
+    @MainActor
+    func categorySortOrder() {
+        func item(_ name: String, _ path: String, _ size: Int64, _ time: Double) -> ScanItem {
+            ScanItem(name: name, subtitle: "", url: URL(fileURLWithPath: path),
+                     sizeBytes: size, lastModified: Date(timeIntervalSince1970: time),
+                     category: .workspace, isSelected: size == 2)
+        }
+        let vm = ScannerViewModel(settings: AppSettings(), initialItems: [
+            item("A", "/tmp/project10/cache2", 3, 1),
+            item("B", "/tmp/project2/cache10", 2, 3),
+            item("C", "/tmp/project1/cache2", 1, 2)
+        ])
+        var names: [String] { vm.categoryGroups.first?.items.map(\.name) ?? [] }
+        #expect(names == ["A", "B", "C"])
+        vm.expandedCategories.remove(.workspace)
+        vm.sortOrder = .path
+        #expect(names == ["C", "B", "A"])
+        vm.sortOrder = .modified
+        #expect(names == ["B", "C", "A"])
+        vm.sortOrder = .name
+        #expect(names == ["C", "A", "B"])
+        #expect(!vm.expandedCategories.contains(.workspace))
+        vm.searchQuery = "cache2"
+        #expect(names == ["C", "A"])
+        #expect(vm.selectedBytes == 2)
+        #expect(vm.filteredSelectedBytes == 0)
+        vm.sortOrder = .size
+        #expect(names == ["A", "C"])
+    }
+
     @Test("検索と選択の変更を表示中の集計と全体の集計に反映する")
     @MainActor
     func filteredSelectionTotals() {

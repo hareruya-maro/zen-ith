@@ -30,6 +30,9 @@ final class ScannerViewModel: ObservableObject {
     }
     @Published private(set) var diskSpace: DiskSpaceMetrics = DirectorySizeCalculator.currentDiskSpaceMetrics()
     @Published var selectedPreset: SmartFilterPreset = .recommended
+    @Published var sortOrder: ScanItemSortOrder = .size {
+        didSet { refreshResults() }
+    }
     @Published var searchQuery: String = "" {
         didSet { refreshResults() }
     }
@@ -127,7 +130,7 @@ final class ScannerViewModel: ObservableObject {
         return totalReclaimableBytes >= thresholdBytes
     }
 
-    /// カテゴリごとにサイズ降順でグループ化（検索キーワード適用済み）
+    /// 検索結果をカテゴリの合計サイズ順にまとめ、各カテゴリ内に指定の並び順を適用する。
     private func refreshResults() {
         let selected = items.filter(\.isSelected)
         selectedBytes = selected.reduce(0) { $0 + $1.sizeBytes }
@@ -152,7 +155,7 @@ final class ScannerViewModel: ObservableObject {
             if categoryItems.isEmpty && !(category == .docker && !dockerDiskInfos.isEmpty && showDockerDisk) {
                 continue
             }
-            let sortedItems = categoryItems.sorted { $0.sizeBytes > $1.sizeBytes }
+            let sortedItems = categoryItems.sorted(by: sortOrder.precedes)
             let total = sortedItems.reduce(0) { $0 + $1.sizeBytes }
             let selected = sortedItems.filter(\.isSelected)
             let selBytes = selected.reduce(0) { $0 + $1.sizeBytes }
